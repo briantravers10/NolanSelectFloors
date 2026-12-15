@@ -1,5 +1,4 @@
 import {
-  getCompletionNotes,
   getQuickBooksConnection,
   listActualLaborEntries,
   listBuildingContacts,
@@ -66,13 +65,24 @@ export default async function CompletedJobsPage({
 
   const completedProjects = projects.filter((p) => p.pipeline_stage === "Complete");
 
+  // Completion notes come from the project_notes already loaded above —
+  // one query per page, not one per completed job. With 600+ completed
+  // jobs, a per-project lookup here fired hundreds of simultaneous
+  // database requests on every view and took the whole app down
+  // (Dec 15 2026 outage). listProjectNotes() is newest-first, so the
+  // first match is the latest note.
+  const completionNotesByProject = new Map<string, string>();
+  for (const n of projectNotes) {
+    if (n.author_name === "Completion Notes" && !completionNotesByProject.has(n.project_id)) completionNotesByProject.set(n.project_id, n.body);
+  }
+
   const summaries = await Promise.all(
     completedProjects.map(async (project) => {
       const building = buildingById.get(project.building_id);
       const client = building ? clientById.get(building.client_company_id) : undefined;
       const contact = pointOfContact(project.building_id);
       const notes = projectNotes.filter((n) => n.project_id === project.id && n.author_name !== "Completion Notes").map((n) => n.body);
-      const completionNotes = await getCompletionNotes(project.id);
+      const completionNotes = completionNotesByProject.get(project.id);
       const summary = compileCompletedJobSummary(project, {
         building,
         client,
